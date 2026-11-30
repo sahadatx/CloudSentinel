@@ -43,7 +43,9 @@ def upgrade() -> None:
         sa.Column(
             "updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
         ),
-        sa.CheckConstraint("scan_type IN ('iac', 'container')", name=op.f("ck_customer_scan_jobs_scan_type")),
+        sa.CheckConstraint(
+            "scan_type IN ('iac', 'container')", name=op.f("ck_customer_scan_jobs_scan_type")
+        ),
         sa.CheckConstraint(
             "status IN ('queued', 'running', 'cancelling', 'completed', 'failed', 'cancelled')",
             name=op.f("ck_customer_scan_jobs_status"),

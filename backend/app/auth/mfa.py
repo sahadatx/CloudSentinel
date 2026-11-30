@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime
-from typing import cast
 
 import pyotp
 from cryptography.fernet import Fernet, InvalidToken
@@ -16,7 +15,7 @@ from app.core.models import UserMfa
 
 def generate_totp_secret() -> str:
     """Return a base32 secret suitable for a standards-compliant authenticator app."""
-    return cast(str, pyotp.random_base32())
+    return pyotp.random_base32()
 
 
 def encrypt_totp_secret(settings: Settings, secret: str) -> str:

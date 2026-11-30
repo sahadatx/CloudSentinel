@@ -2,9 +2,11 @@
 
 import logging
 from datetime import UTC, datetime
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, text
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.models import AuditEvent, CustomerScanJob, Organization, Report
@@ -29,7 +31,9 @@ def purge_expired_audit_events(factory: sessionmaker[Session]) -> int:
             return 0
         _enable_database_retention_purge(session)
         session.info["allow_audit_retention_purge"] = True
-        result = session.execute(delete(AuditEvent).where(AuditEvent.id.in_(ids)))
+        result = cast(
+            CursorResult[Any], session.execute(delete(AuditEvent).where(AuditEvent.id.in_(ids)))
+        )
         deleted = result.rowcount or 0
         session.commit()
     if deleted:
@@ -84,7 +88,9 @@ def purge_offboarded_organizations(factory: sessionmaker[Session]) -> int:
             if organization is not None:
                 session.delete(organization)
         session.commit()
-    logger.info("Offboarded organizations purged", extra={"organization_count": len(organization_ids)})
+    logger.info(
+        "Offboarded organizations purged", extra={"organization_count": len(organization_ids)}
+    )
     return len(organization_ids)
 
 
@@ -97,7 +103,9 @@ def _enable_database_retention_purge(session: Session) -> None:
 def retention_deadline(session: Session, organization_id: UUID) -> datetime:
     """Return the latest retained audit, report, or customer-scan deadline."""
     deadline = session.scalar(
-        select(func.max(AuditEvent.retention_until)).where(AuditEvent.organization_id == organization_id)
+        select(func.max(AuditEvent.retention_until)).where(
+            AuditEvent.organization_id == organization_id
+        )
     )
     report_deadline = session.scalar(
         select(func.max(Report.retention_until)).where(Report.organization_id == organization_id)
@@ -110,5 +118,8 @@ def retention_deadline(session: Session, organization_id: UUID) -> datetime:
     values = [value for value in (deadline, report_deadline, scan_deadline) if value is not None]
     if not values:
         return datetime.now(UTC)
-    normalized = [value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC) for value in values]
+    normalized = [
+        value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+        for value in values
+    ]
     return max(normalized)

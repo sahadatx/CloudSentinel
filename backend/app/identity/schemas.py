@@ -26,9 +26,14 @@ class SamlSettingsWrite(BaseModel):
     @model_validator(mode="after")
     def validate_mfa_policy(self) -> "SamlSettingsWrite":
         if self.require_mfa and not self.enforce_sso:
-            raise ValueError("Organization MFA enforcement requires SSO enforcement to prevent password-login bypass.")
+            raise ValueError(
+                "Organization MFA enforcement requires SSO enforcement "
+                "to prevent password-login bypass."
+            )
         if self.require_mfa and not self.mfa_contexts:
-            raise ValueError("At least one IdP MFA authentication context is required when MFA is enforced.")
+            raise ValueError(
+                "At least one IdP MFA authentication context is required when MFA is enforced."
+            )
         return self
 
     @field_validator("metadata_xml")

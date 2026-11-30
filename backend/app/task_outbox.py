@@ -75,9 +75,7 @@ def enqueue_task(
     return event
 
 
-def dispatch_pending_tasks(
-    factory: sessionmaker[Session], *, batch_size: int = BATCH_SIZE
-) -> int:
+def dispatch_pending_tasks(factory: sessionmaker[Session], *, batch_size: int = BATCH_SIZE) -> int:
     """Publish a bounded batch, retrying delivery and dead-lettering exhausted work."""
     now = datetime.now(UTC)
     with factory(info={"allow_unscoped": True}) as session:
@@ -163,7 +161,11 @@ def reconcile_stale_work(factory: sessionmaker[Session], *, stale_after_minutes:
         )
         stale_customer_scans = list(
             session.execute(
-                select(CustomerScanJob.id, CustomerScanJob.organization_id, CustomerScanJob.attempt_count)
+                select(
+                    CustomerScanJob.id,
+                    CustomerScanJob.organization_id,
+                    CustomerScanJob.attempt_count,
+                )
                 .where(
                     CustomerScanJob.status.in_(("running", "cancelling")),
                     CustomerScanJob.updated_at < customer_scan_cutoff,
@@ -230,7 +232,7 @@ def reconcile_stale_work(factory: sessionmaker[Session], *, stale_after_minutes:
             session.info["tenant_id"] = organization_id
             now = datetime.now(UTC)
             if job.attempt_count < settings.task_execution_max_attempts:
-                retry_delay = min(300, 2**max(1, job.attempt_count))
+                retry_delay = min(300, 2 ** max(1, job.attempt_count))
                 job.status = "queued"
                 job.started_at = None
                 job.finished_at = None
@@ -292,7 +294,7 @@ def reconcile_stale_work(factory: sessionmaker[Session], *, stale_after_minutes:
             session.info["tenant_id"] = organization_id
             now = datetime.now(UTC)
             if report.generation_attempt_count < settings.task_execution_max_attempts:
-                retry_delay = min(300, 2**max(1, report.generation_attempt_count))
+                retry_delay = min(300, 2 ** max(1, report.generation_attempt_count))
                 report.status = "QUEUED"
                 report.error_code = "worker_stale_retry"
                 report.error_message = "Report generation stopped unexpectedly and was rescheduled."
@@ -348,7 +350,7 @@ def reconcile_stale_work(factory: sessionmaker[Session], *, stale_after_minutes:
 
     for scan_id, organization_id, attempt_count in stale_customer_scans:
         with factory(info={"allow_unscoped": True}) as session:
-            job = session.scalar(
+            customer_scan = session.scalar(
                 select(CustomerScanJob)
                 .where(
                     CustomerScanJob.id == scan_id,
@@ -357,13 +359,13 @@ def reconcile_stale_work(factory: sessionmaker[Session], *, stale_after_minutes:
                 )
                 .with_for_update(skip_locked=True)
             )
-            if job is None:
+            if customer_scan is None:
                 continue
             session.info.pop("allow_unscoped", None)
             session.info["tenant_id"] = organization_id
             now = datetime.now(UTC)
-            if job.status == "cancelling":
-                if job.ecs_task_arn:
+            if customer_scan.status == "cancelling":
+                if customer_scan.ecs_task_arn:
                     import boto3
 
                     from app.customer_scans.tasks import stop_customer_scan_task
@@ -372,23 +374,25 @@ def reconcile_stale_work(factory: sessionmaker[Session], *, stale_after_minutes:
                     if not stop_customer_scan_task(
                         ecs,
                         cluster=settings.customer_scan_ecs_cluster_arn,
-                        task_arn=job.ecs_task_arn,
+                        task_arn=customer_scan.ecs_task_arn,
                         reason="CloudSentinel is reconciling a cancelled scan",
                     ):
                         continue
-                job.status = "cancelled"
-                job.finished_at = now
-            elif job.attempt_count < settings.task_execution_max_attempts:
-                job.status = "queued"
-                job.started_at = None
-                job.ecs_task_arn = None
+                customer_scan.status = "cancelled"
+                customer_scan.finished_at = now
+            elif customer_scan.attempt_count < settings.task_execution_max_attempts:
+                customer_scan.status = "queued"
+                customer_scan.started_at = None
+                customer_scan.ecs_task_arn = None
                 enqueue_task(
                     session,
                     organization_id=organization_id,
                     task_type="cloudsentinel.customer_scans.run",
-                    aggregate_id=f"{job.id}:stale-attempt:{job.attempt_count}",
-                    payload={"customer_scan_id": str(job.id)},
-                    available_at=now + timedelta(seconds=min(300, 2**max(1, attempt_count))),
+                    aggregate_id=(
+                        f"{customer_scan.id}:stale-attempt:{customer_scan.attempt_count}"
+                    ),
+                    payload={"customer_scan_id": str(customer_scan.id)},
+                    available_at=now + timedelta(seconds=min(300, 2 ** max(1, attempt_count))),
                 )
                 record_audit(
                     session,
@@ -396,24 +400,24 @@ def reconcile_stale_work(factory: sessionmaker[Session], *, stale_after_minutes:
                     actor_user_id=None,
                     action="customer_scan.worker_stale_retry_scheduled",
                     resource_type="customer_scan_job",
-                    resource_id=job.id,
+                    resource_id=customer_scan.id,
                     details={"error_code": "worker_stale_timeout", "attempt": attempt_count},
                 )
             else:
-                job.status = "failed"
-                job.error_code = "worker_stale_timeout"
-                job.finished_at = now
+                customer_scan.status = "failed"
+                customer_scan.error_code = "worker_stale_timeout"
+                customer_scan.finished_at = now
                 record_audit(
                     session,
                     organization_id=organization_id,
                     actor_user_id=None,
                     action="customer_scan.worker_stale",
                     resource_type="customer_scan_job",
-                    resource_id=job.id,
+                    resource_id=customer_scan.id,
                     status="FAILURE",
                     details={"error_code": "worker_stale_timeout", "attempts": attempt_count},
                 )
-            job.updated_at = now
+            customer_scan.updated_at = now
             session.commit()
             reconciled += 1
 
@@ -501,7 +505,7 @@ def reconcile_stale_work(factory: sessionmaker[Session], *, stale_after_minutes:
 
     for scan_id, organization_id in queued_customer_scans:
         with factory(info={"allow_unscoped": True}) as session:
-            job = session.scalar(
+            customer_scan = session.scalar(
                 select(CustomerScanJob)
                 .where(
                     CustomerScanJob.id == scan_id,
@@ -511,23 +515,23 @@ def reconcile_stale_work(factory: sessionmaker[Session], *, stale_after_minutes:
                 )
                 .with_for_update(skip_locked=True)
             )
-            if job is None or _has_live_task_event(
+            if customer_scan is None or _has_live_task_event(
                 session,
                 organization_id,
                 "cloudsentinel.customer_scans.run",
-                str(job.id),
+                str(customer_scan.id),
             ):
                 continue
             session.info.pop("allow_unscoped", None)
             session.info["tenant_id"] = organization_id
             now = datetime.now(UTC)
-            job.updated_at = now
+            customer_scan.updated_at = now
             enqueue_task(
                 session,
                 organization_id=organization_id,
                 task_type="cloudsentinel.customer_scans.run",
-                aggregate_id=f"{job.id}:queued-recovery",
-                payload={"customer_scan_id": str(job.id)},
+                aggregate_id=f"{customer_scan.id}:queued-recovery",
+                payload={"customer_scan_id": str(customer_scan.id)},
                 available_at=now,
             )
             record_audit(
@@ -536,7 +540,7 @@ def reconcile_stale_work(factory: sessionmaker[Session], *, stale_after_minutes:
                 actor_user_id=None,
                 action="customer_scan.queued_delivery_recovered",
                 resource_type="customer_scan_job",
-                resource_id=job.id,
+                resource_id=customer_scan.id,
             )
             session.commit()
             reconciled += 1
@@ -547,19 +551,22 @@ def _has_live_task_event(
     session: Session, organization_id: UUID, task_type: str, aggregate_prefix: str
 ) -> bool:
     """Avoid duplicate recovery publishes while any event for this job is in flight."""
-    return session.scalar(
-        select(TaskOutbox.id)
-        .where(
-            TaskOutbox.organization_id == organization_id,
-            TaskOutbox.task_type == task_type,
-            TaskOutbox.status.in_(("pending", "dispatching")),
-            or_(
-                TaskOutbox.aggregate_id == aggregate_prefix,
-                TaskOutbox.aggregate_id.like(f"{aggregate_prefix}:%"),
-            ),
+    return (
+        session.scalar(
+            select(TaskOutbox.id)
+            .where(
+                TaskOutbox.organization_id == organization_id,
+                TaskOutbox.task_type == task_type,
+                TaskOutbox.status.in_(("pending", "dispatching")),
+                or_(
+                    TaskOutbox.aggregate_id == aggregate_prefix,
+                    TaskOutbox.aggregate_id.like(f"{aggregate_prefix}:%"),
+                ),
+            )
+            .limit(1)
         )
-        .limit(1)
-    ) is not None
+        is not None
+    )
 
 
 def expire_retained_reports(factory: sessionmaker[Session], *, limit: int = BATCH_SIZE) -> int:
@@ -689,9 +696,7 @@ def dispatch_outbox_event_now(
     task_id: str | None = None,
 ) -> None:
     """Attempt immediate delivery after commit while retaining relay recovery."""
-    event = session.scalar(
-        select(TaskOutbox).where(TaskOutbox.id == outbox_id).with_for_update()
-    )
+    event = session.scalar(select(TaskOutbox).where(TaskOutbox.id == outbox_id).with_for_update())
     if event is None or event.status != "pending" or event.available_at > datetime.now(UTC):
         return
     token = uuid4()
@@ -774,9 +779,7 @@ def _task_args(task_type: str, payload: dict[str, object]) -> list[str | int]:
     raise ValueError("Unsupported task type")
 
 
-def _mark_dispatched(
-    factory: sessionmaker[Session], *, outbox_id: UUID, claim_token: UUID
-) -> None:
+def _mark_dispatched(factory: sessionmaker[Session], *, outbox_id: UUID, claim_token: UUID) -> None:
     with factory(info={"allow_unscoped": True}) as session:
         event = session.scalar(
             select(TaskOutbox).where(
@@ -831,7 +834,7 @@ def _apply_dispatch_failure(
     event.claim_token = None
     event.claimed_until = None
     if attempt_count < MAX_DISPATCH_ATTEMPTS:
-        delay_seconds = min(300, 2**min(attempt_count, 8))
+        delay_seconds = min(300, 2 ** min(attempt_count, 8))
         event.status = "pending"
         event.available_at = datetime.now(UTC) + timedelta(seconds=delay_seconds)
         session.commit()
@@ -855,26 +858,26 @@ def _fail_domain_work(session: Session, event: TaskOutbox, *, error_code: str) -
             scan_job_id = UUID(raw_id)
         except ValueError:
             return
-        job = session.scalar(
+        scan_job = session.scalar(
             select(ScanJob).where(
                 ScanJob.id == scan_job_id,
                 ScanJob.organization_id == event.organization_id,
             )
         )
-        if job is None or job.status != "queued":
+        if scan_job is None or scan_job.status != "queued":
             return
-        job.status = "failed"
-        job.errors_count = 1
-        job.error_codes = [{"code": "scan_queue_delivery_failed"}]
-        job.finished_at = datetime.now(UTC)
-        emit_scan_alert(session, job)
+        scan_job.status = "failed"
+        scan_job.errors_count = 1
+        scan_job.error_codes = [{"code": "scan_queue_delivery_failed"}]
+        scan_job.finished_at = datetime.now(UTC)
+        emit_scan_alert(session, scan_job)
         record_audit(
             session,
             organization_id=event.organization_id,
             actor_user_id=None,
             action="scan.dispatch_failed",
             resource_type="scan_job",
-            resource_id=job.id,
+            resource_id=scan_job.id,
             status="FAILURE",
             details={"error_code": error_code},
         )
@@ -922,24 +925,24 @@ def _fail_domain_work(session: Session, event: TaskOutbox, *, error_code: str) -
             scan_id = UUID(raw_id)
         except ValueError:
             return
-        job = session.scalar(
+        customer_scan = session.scalar(
             select(CustomerScanJob).where(
                 CustomerScanJob.id == scan_id,
                 CustomerScanJob.organization_id == event.organization_id,
             )
         )
-        if job is None or job.status != "queued":
+        if customer_scan is None or customer_scan.status != "queued":
             return
-        job.status = "failed"
-        job.error_code = "queue_delivery_failed"
-        job.finished_at = datetime.now(UTC)
+        customer_scan.status = "failed"
+        customer_scan.error_code = "queue_delivery_failed"
+        customer_scan.finished_at = datetime.now(UTC)
         record_audit(
             session,
             organization_id=event.organization_id,
             actor_user_id=None,
             action="customer_scan.dispatch_failed",
             resource_type="customer_scan_job",
-            resource_id=job.id,
+            resource_id=customer_scan.id,
             status="FAILURE",
             details={"error_code": error_code},
         )
@@ -1052,30 +1055,39 @@ def publish_operational_metrics(factory: sessionmaker[Session]) -> None:
         oldest_pending = session.scalar(
             select(func.min(TaskOutbox.created_at)).where(TaskOutbox.status == "pending")
         )
-        stuck_scans = session.scalar(
-            select(func.count())
-            .select_from(ScanJob)
-            .where(ScanJob.status == "running", ScanJob.updated_at < stale_before)
-        ) or 0
-        stuck_reports = session.scalar(
-            select(func.count())
-            .select_from(Report)
-            .where(Report.status == "GENERATING", Report.updated_at < stale_before)
-        ) or 0
+        stuck_scans = (
+            session.scalar(
+                select(func.count())
+                .select_from(ScanJob)
+                .where(ScanJob.status == "running", ScanJob.updated_at < stale_before)
+            )
+            or 0
+        )
+        stuck_reports = (
+            session.scalar(
+                select(func.count())
+                .select_from(Report)
+                .where(Report.status == "GENERATING", Report.updated_at < stale_before)
+            )
+            or 0
+        )
         customer_scan_counts: dict[str, int] = {
             str(row[0]): int(row[1])
             for row in session.execute(
                 select(CustomerScanJob.status, func.count()).group_by(CustomerScanJob.status)
             )
         }
-        stuck_customer_scans = session.scalar(
-            select(func.count())
-            .select_from(CustomerScanJob)
-            .where(
-                CustomerScanJob.status.in_(("running", "cancelling")),
-                CustomerScanJob.updated_at < customer_scan_stale_before,
+        stuck_customer_scans = (
+            session.scalar(
+                select(func.count())
+                .select_from(CustomerScanJob)
+                .where(
+                    CustomerScanJob.status.in_(("running", "cancelling")),
+                    CustomerScanJob.updated_at < customer_scan_stale_before,
+                )
             )
-        ) or 0
+            or 0
+        )
 
     oldest_pending_age = 0.0
     if oldest_pending is not None:
@@ -1106,8 +1118,16 @@ def publish_operational_metrics(factory: sessionmaker[Session]) -> None:
         },
         {"MetricName": "StuckScanJobs", "Value": float(stuck_scans), "Unit": "Count"},
         {"MetricName": "StuckReportJobs", "Value": float(stuck_reports), "Unit": "Count"},
-        {"MetricName": "CustomerScanQueuedJobs", "Value": float(customer_scan_counts.get("queued", 0)), "Unit": "Count"},
-        {"MetricName": "StuckCustomerScanJobs", "Value": float(stuck_customer_scans), "Unit": "Count"},
+        {
+            "MetricName": "CustomerScanQueuedJobs",
+            "Value": float(customer_scan_counts.get("queued", 0)),
+            "Unit": "Count",
+        },
+        {
+            "MetricName": "StuckCustomerScanJobs",
+            "Value": float(stuck_customer_scans),
+            "Unit": "Count",
+        },
     ]
     cloudwatch = boto3_client("cloudwatch")
     cloudwatch.put_metric_data(

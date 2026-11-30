@@ -5,8 +5,13 @@ import react from "@vitejs/plugin-react";
 const backend = process.env.VITE_API_PROXY_TARGET ?? "http://127.0.0.1:8001";
 const appAwareProxy = {
   target: backend,
-  bypass: (request: IncomingMessage) =>
-    request.headers.accept?.includes("text/html") ? request.url : undefined,
+  bypass: (request: IncomingMessage) => {
+    const path = request.url?.split("?", 1)[0] ?? "";
+    const isBuiltAsset = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[^/]+$/.test(path);
+    return request.headers.accept?.includes("text/html") || isBuiltAsset
+      ? request.url
+      : undefined;
+  },
 };
 
 export default defineConfig({

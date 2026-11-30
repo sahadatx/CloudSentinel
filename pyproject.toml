@@ -12,7 +12,7 @@ dependencies = [
     "alembic>=1.14,<2",
     "celery[redis]>=5.4,<6",
     "boto3>=1.35,<2",
-    "cryptography>=43,<48",
+    "cryptography>=50,<51",
     "email-validator>=2.2,<3",
     "fastapi>=0.115,<1",
     "PyJWT>=2.10,<3",
@@ -78,5 +78,12 @@ plugins = ["pydantic.mypy"]
 warn_unreachable = true
 
 [[tool.mypy.overrides]]
-    module = ["boto3.*", "botocore.*", "celery.*", "prometheus_client", "pyotp"]
+    module = [
+        "boto3.*",
+        "botocore.*",
+        "celery.*",
+        "onelogin.*",
+        "prometheus_client",
+        "pyotp",
+    ]
 ignore_missing_imports = true

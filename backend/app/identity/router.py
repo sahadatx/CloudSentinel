@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import secrets
-from datetime import UTC, datetime
 from typing import Annotated, Any, cast
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -174,7 +173,9 @@ def saml_metadata(
     metadata = service_provider.get_sp_metadata()
     errors = service_provider.validate_metadata(metadata)
     if errors:
-        logger.error("Generated SAML SP metadata failed validation", extra={"error_count": len(errors)})
+        logger.error(
+            "Generated SAML SP metadata failed validation", extra={"error_count": len(errors)}
+        )
         raise HTTPException(status_code=503, detail="SAML is temporarily unavailable.")
     return Response(metadata, media_type="application/samlmetadata+xml")
 
@@ -188,9 +189,7 @@ async def saml_login(
 ) -> RedirectResponse:
     organization, configuration = _public_configuration(session, organization_slug)
     settings = cast(Settings, request.app.state.settings)
-    toolkit_request = _toolkit_request(
-        settings, f"/sso/saml/{organization.slug}/login", {}
-    )
+    toolkit_request = _toolkit_request(settings, f"/sso/saml/{organization.slug}/login", {})
     try:
         auth = OneLogin_Saml2_Auth(
             toolkit_request,
@@ -199,7 +198,10 @@ async def saml_login(
         redirect_url = auth.login()
         request_id = auth.get_last_request_id()
     except Exception as error:
-        logger.warning("SAML authentication request could not be created", extra={"error_type": type(error).__name__})
+        logger.warning(
+            "SAML authentication request could not be created",
+            extra={"error_type": type(error).__name__},
+        )
         raise HTTPException(status_code=503, detail="SAML is temporarily unavailable.") from None
     if not isinstance(request_id, str) or not request_id or not isinstance(redirect_url, str):
         raise HTTPException(status_code=503, detail="SAML is temporarily unavailable.")
@@ -264,7 +266,9 @@ async def saml_acs(
         )
         if not assertion_id:
             raise ValueError("Missing SAML assertion identifier")
-        replay_key = f"cloudsentinel:saml-assertion:{hashlib.sha256(assertion_id.encode()).hexdigest()}"
+        replay_key = (
+            f"cloudsentinel:saml-assertion:{hashlib.sha256(assertion_id.encode()).hexdigest()}"
+        )
         if not await redis_client.set(replay_key, "1", ex=7200, nx=True):
             raise ValueError("SAML assertion replay")
     except Exception as error:
@@ -295,9 +299,7 @@ async def saml_acs(
     if membership is None:
         if not configuration.jit_provisioning:
             raise _saml_rejected()
-        role = session.scalar(
-            select(Role).where(Role.code == configuration.default_role_code)
-        )
+        role = session.scalar(select(Role).where(Role.code == configuration.default_role_code))
         if role is None:
             raise _saml_rejected()
         if user is None:
@@ -328,6 +330,8 @@ async def saml_acs(
     elif not membership.is_active or membership.is_locked:
         raise _saml_rejected()
 
+    if user is None:
+        raise _saml_rejected()
     mfa = session.scalar(select(UserMfa).where(UserMfa.user_id == user.id))
     if (configuration.require_mfa or (mfa is not None and mfa.is_enabled)) and not set(
         configuration.mfa_contexts
@@ -403,12 +407,9 @@ async def exchange_sso_code(
         )
     )
     user_mfa = session.scalar(select(UserMfa).where(UserMfa.user_id == user_id))
-    if (
-        configuration is None
-        or (
-            (configuration.require_mfa or (user_mfa is not None and user_mfa.is_enabled))
-            and not set(configuration.mfa_contexts).intersection(contexts)
-        )
+    if configuration is None or (
+        (configuration.require_mfa or (user_mfa is not None and user_mfa.is_enabled))
+        and not set(configuration.mfa_contexts).intersection(contexts)
     ):
         raise _saml_rejected()
     settings = cast(Settings, request.app.state.settings)
@@ -487,7 +488,7 @@ def _parse_metadata(metadata_xml: str) -> dict[str, Any]:
         raise ValueError("IdP SSO service is missing")
     if not isinstance(idp.get("x509cert"), str) or not idp["x509cert"].strip():
         raise ValueError("IdP signing certificate is missing")
-    return parsed
+    return cast(dict[str, Any], parsed)
 
 
 def _validate_idp_https(idp_data: dict[str, Any], settings: Settings) -> None:
@@ -539,9 +540,7 @@ def _saml_settings(
     }
 
 
-def _toolkit_request(
-    settings: Settings, path: str, post_data: dict[str, str]
-) -> dict[str, object]:
+def _toolkit_request(settings: Settings, path: str, post_data: dict[str, str]) -> dict[str, object]:
     public_url = urlsplit(settings.public_api_base_url)
     query = ""
     return {

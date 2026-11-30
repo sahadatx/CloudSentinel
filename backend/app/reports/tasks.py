@@ -90,9 +90,7 @@ def _creator_authorized(session: Session, report: Report) -> bool:
     )
 
 
-def _generate_report(
-    session: Session, report_id: UUID, expected_version: int | None = None
-) -> str:
+def _generate_report(session: Session, report_id: UUID, expected_version: int | None = None) -> str:
     report = session.scalar(select(Report).where(Report.id == report_id).with_for_update())
     if (
         report is None
@@ -182,7 +180,12 @@ def _generate_report(
         or row.status != "GENERATING"
         or row.generation_attempt_count != generation_attempt
     ):
-        if row is not None and row.status == "CANCELLED" and storage_key and settings.report_storage_bucket:
+        if (
+            row is not None
+            and row.status == "CANCELLED"
+            and storage_key
+            and settings.report_storage_bucket
+        ):
             try:
                 delete_params: dict[str, str] = {
                     "Bucket": settings.report_storage_bucket,
@@ -345,7 +348,8 @@ def _is_transient_report_error(error: Exception) -> bool:
         code = error_details.get("Code")
         status_code = metadata.get("HTTPStatusCode")
         return bool(
-            status_code is not None and status_code >= 500
+            status_code is not None
+            and status_code >= 500
             or code in {"Throttling", "ThrottlingException", "RequestLimitExceeded", "SlowDown"}
         )
     return False

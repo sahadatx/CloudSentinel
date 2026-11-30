@@ -23,12 +23,10 @@ from app.core.models import (
     Organization,
     RefreshSession,
     Role,
-    RolePermission,
     ScimGroup,
     ScimGroupMembership,
     ScimToken,
     User,
-    utc_now,
 )
 from app.identity.schemas import ScimGroupMappingWrite, ScimTokenCreate, ScimTokenCreated
 from app.operations.service import record_audit
@@ -59,8 +57,8 @@ class ScimContext:
 
 def get_scim_context(
     organization_slug: str,
+    session: Annotated[Session, Depends(get_system_session)],
     authorization: Annotated[str | None, Header()] = None,
-    session: Session = Depends(get_system_session),
 ) -> ScimContext:
     organization = session.scalar(
         select(Organization).where(
@@ -266,7 +264,9 @@ def list_scim_users(
     if filter_expression:
         matched = re.fullmatch(r'\s*userName\s+eq\s+"([^"\\]{1,320})"\s*', filter_expression, re.I)
         if matched is None:
-            raise _scim_error(400, "Only userName eq \"value\" filters are supported.", "invalidFilter")
+            raise _scim_error(
+                400, 'Only userName eq "value" filters are supported.', "invalidFilter"
+            )
         statement = statement.where(func.lower(User.email) == matched.group(1).casefold())
     count_statement = select(func.count(Membership.id)).where(
         Membership.organization_id == context.organization.id
@@ -281,10 +281,7 @@ def list_scim_users(
         .offset(start_index - 1)
         .limit(count)
     ).all()
-    resources = [
-        _user_resource(context, membership, user)
-        for membership, user in rows
-    ]
+    resources = [_user_resource(context, membership, user) for membership, user in rows]
     return _scim_response(
         {
             "schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"],
@@ -317,12 +314,16 @@ async def create_scim_user(
         )
         if member is not None:
             raise _scim_error(409, "This user already exists in the organization.", "uniqueness")
-    if external_id is not None and context.session.scalar(
-        select(Membership.id).where(
-            Membership.organization_id == context.organization.id,
-            Membership.scim_external_id == external_id,
+    if (
+        external_id is not None
+        and context.session.scalar(
+            select(Membership.id).where(
+                Membership.organization_id == context.organization.id,
+                Membership.scim_external_id == external_id,
+            )
         )
-    ) is not None:
+        is not None
+    ):
         raise _scim_error(409, "The externalId already exists in this organization.", "uniqueness")
     user = existing_user or User(
         email=email,
@@ -405,8 +406,17 @@ async def patch_scim_user(
         path = operation.get("path")
         if path is None and isinstance(value, dict):
             current.update(value)
-        elif isinstance(path, str) and path.lower() in {"active", "username", "displayname", "externalid"}:
-            key = {"username": "userName", "displayname": "displayName", "externalid": "externalId"}.get(path.lower(), "active")
+        elif isinstance(path, str) and path.lower() in {
+            "active",
+            "username",
+            "displayname",
+            "externalid",
+        }:
+            key = {
+                "username": "userName",
+                "displayname": "displayName",
+                "externalid": "externalId",
+            }.get(path.lower(), "active")
             current[key] = value
         else:
             raise _scim_error(400, "Unsupported SCIM user patch path.", "noTarget")
@@ -442,12 +452,15 @@ def list_scim_groups(
     start_index: Annotated[int, Query(ge=1)] = 1,
     count: Annotated[int, Query(ge=1, le=100)] = 100,
 ) -> JSONResponse:
-    total = context.session.scalar(
-        select(func.count(ScimGroup.id)).where(
-            ScimGroup.organization_id == context.organization.id,
-            ScimGroup.is_active.is_(True),
+    total = (
+        context.session.scalar(
+            select(func.count(ScimGroup.id)).where(
+                ScimGroup.organization_id == context.organization.id,
+                ScimGroup.is_active.is_(True),
+            )
         )
-    ) or 0
+        or 0
+    )
     groups = context.session.scalars(
         select(ScimGroup)
         .where(
@@ -487,7 +500,9 @@ async def create_scim_group(
         )
     )
     if group is None:
-        raise _scim_error(403, "An administrator must map this group before provisioning.", "mutability")
+        raise _scim_error(
+            403, "An administrator must map this group before provisioning.", "mutability"
+        )
     group.display_name = _group_name(payload, external_id)
     group.is_active = True
     members = payload.get("members", [])
@@ -537,7 +552,11 @@ async def patch_scim_group(
         path = operation.get("path")
         if path is None or str(path).lower().startswith("members"):
             values = operation.get("value")
-            path_match = re.fullmatch(r'members\[value eq "([^"\\]{1,36})"\]', str(path), re.I) if path else None
+            path_match = (
+                re.fullmatch(r'members\[value eq "([^"\\]{1,36})"\]', str(path), re.I)
+                if path
+                else None
+            )
             if action == "remove" and path_match is not None:
                 values = [{"value": path_match.group(1)}]
             if isinstance(values, dict):
@@ -624,14 +643,18 @@ def _email(value: object) -> str:
     try:
         return str(EMAIL_ADAPTER.validate_python(value)).strip().casefold()
     except ValidationError:
-        raise _scim_error(400, "A valid userName email address is required.", "invalidValue") from None
+        raise _scim_error(
+            400, "A valid userName email address is required.", "invalidValue"
+        ) from None
 
 
 def _external_id(value: object) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip() or len(value) > 200:
-        raise _scim_error(400, "externalId must be a non-empty string of at most 200 characters.", "invalidValue")
+        raise _scim_error(
+            400, "externalId must be a non-empty string of at most 200 characters.", "invalidValue"
+        )
     return value.strip()
 
 
@@ -657,29 +680,43 @@ def _update_scim_user(
 ) -> None:
     new_email = _email(payload.get("userName", user.email))
     if new_email != user.email.casefold():
-        other_membership_count = context.session.scalar(
-            select(func.count(Membership.id)).where(
-                Membership.user_id == user.id,
-                Membership.organization_id != context.organization.id,
-                Membership.is_active.is_(True),
+        other_membership_count = (
+            context.session.scalar(
+                select(func.count(Membership.id)).where(
+                    Membership.user_id == user.id,
+                    Membership.organization_id != context.organization.id,
+                    Membership.is_active.is_(True),
+                )
             )
-        ) or 0
+            or 0
+        )
         if other_membership_count:
-            raise _scim_error(409, "A shared identity's email cannot be changed by one organization.", "mutability")
-        if context.session.scalar(select(User.id).where(func.lower(User.email) == new_email, User.id != user.id)):
+            raise _scim_error(
+                409,
+                "A shared identity's email cannot be changed by one organization.",
+                "mutability",
+            )
+        if context.session.scalar(
+            select(User.id).where(func.lower(User.email) == new_email, User.id != user.id)
+        ):
             raise _scim_error(409, "This userName is already in use.", "uniqueness")
         user.email = new_email
     name = _display_name(payload, user.display_name)
     if name != user.display_name:
-        other_membership_count = context.session.scalar(
-            select(func.count(Membership.id)).where(
-                Membership.user_id == user.id,
-                Membership.organization_id != context.organization.id,
-                Membership.is_active.is_(True),
+        other_membership_count = (
+            context.session.scalar(
+                select(func.count(Membership.id)).where(
+                    Membership.user_id == user.id,
+                    Membership.organization_id != context.organization.id,
+                    Membership.is_active.is_(True),
+                )
             )
-        ) or 0
+            or 0
+        )
         if other_membership_count:
-            raise _scim_error(409, "A shared identity's name cannot be changed by one organization.", "mutability")
+            raise _scim_error(
+                409, "A shared identity's name cannot be changed by one organization.", "mutability"
+            )
         user.display_name = name
     external_id = _external_id(payload.get("externalId"))
     if external_id != membership.scim_external_id:
@@ -690,7 +727,9 @@ def _update_scim_user(
                 Membership.id != membership.id,
             )
         ):
-            raise _scim_error(409, "The externalId already exists in this organization.", "uniqueness")
+            raise _scim_error(
+                409, "The externalId already exists in this organization.", "uniqueness"
+            )
         membership.scim_external_id = external_id
     active = payload.get("active", membership.is_active)
     if not isinstance(active, bool):
@@ -708,7 +747,10 @@ def _update_scim_user(
         action="identity.scim_user_updated",
         resource_type="membership",
         resource_id=membership.id,
-        details={"active": membership.is_active, "email_hash": hashlib.sha256(user.email.encode()).hexdigest()},
+        details={
+            "active": membership.is_active,
+            "email_hash": hashlib.sha256(user.email.encode()).hexdigest(),
+        },
     )
 
 
@@ -754,7 +796,11 @@ def _user_resource(context: ScimContext, membership: Membership, user: User) -> 
         group = context.session.get(ScimGroup, link.group_id)
         if group is not None and group.is_active:
             groups.append(
-                {"value": str(group.id), "display": group.display_name, "$ref": f"Groups/{group.id}"}
+                {
+                    "value": str(group.id),
+                    "display": group.display_name,
+                    "$ref": f"Groups/{group.id}",
+                }
             )
     return {
         "schemas": [USER_SCHEMA],
@@ -766,7 +812,11 @@ def _user_resource(context: ScimContext, membership: Membership, user: User) -> 
         "emails": [{"value": user.email, "type": "work", "primary": True}],
         "active": bool(membership.is_active and user.is_active),
         "groups": groups,
-        "meta": {"resourceType": "User", "created": membership.created_at.isoformat(), "lastModified": membership.updated_at.isoformat()},
+        "meta": {
+            "resourceType": "User",
+            "created": membership.created_at.isoformat(),
+            "lastModified": membership.updated_at.isoformat(),
+        },
     }
 
 
@@ -814,10 +864,18 @@ def _group_resource(context: ScimContext, group: ScimGroup) -> dict[str, Any]:
         "externalId": group.external_id,
         "displayName": group.display_name,
         "members": [
-            {"value": str(membership.id), "display": user.display_name, "$ref": f"Users/{membership.id}"}
+            {
+                "value": str(membership.id),
+                "display": user.display_name,
+                "$ref": f"Users/{membership.id}",
+            }
             for membership, user in rows
         ],
-        "meta": {"resourceType": "Group", "created": group.created_at.isoformat(), "lastModified": group.updated_at.isoformat()},
+        "meta": {
+            "resourceType": "Group",
+            "created": group.created_at.isoformat(),
+            "lastModified": group.updated_at.isoformat(),
+        },
     }
 
 
@@ -904,9 +962,7 @@ def _scim_response(payload: dict[str, Any], status_code: int = 200) -> JSONRespo
     return JSONResponse(payload, status_code=status_code, media_type="application/scim+json")
 
 
-def _scim_error(
-    status_code: int, message: str, scim_type: str | None = None
-) -> ScimProtocolError:
+def _scim_error(status_code: int, message: str, scim_type: str | None = None) -> ScimProtocolError:
     return ScimProtocolError(status_code, message, scim_type)
 
 

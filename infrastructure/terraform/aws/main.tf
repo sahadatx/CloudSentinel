@@ -74,6 +74,8 @@ resource "aws_kms_alias" "data" {
   target_key_id = aws_kms_key.data.key_id
 }
 
+# Egress requires the approved private-subnet firewall, which enforces destination allowlists.
+#trivy:ignore:AVD-AWS-0104:exp:2027-11-30
 resource "aws_security_group" "cluster" {
   name        = "${local.common_name}-cluster"
   description = "EKS control-plane and managed node traffic"

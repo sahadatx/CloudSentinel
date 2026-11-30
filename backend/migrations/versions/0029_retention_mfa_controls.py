@@ -32,7 +32,8 @@ def upgrade() -> None:
     else:
         op.execute(
             "UPDATE reports SET retention_until = datetime(created_at, '+' || "
-            "(SELECT audit_retention_days FROM organizations WHERE organizations.id = reports.organization_id) "
+            "(SELECT audit_retention_days FROM organizations "
+            "WHERE organizations.id = reports.organization_id) "
             "|| ' days') WHERE retention_until IS NULL"
         )
 
@@ -72,9 +73,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(
-        "DELETE FROM role_permissions WHERE permission_id = "
-        f"'{RETENTION_UPDATE}'"
+    connection = op.get_bind()
+    role_permissions = sa.table(
+        "role_permissions", sa.column("permission_id", sa.Uuid())
     )
-    op.execute(f"DELETE FROM permissions WHERE id = '{RETENTION_UPDATE}'")
+    permissions = sa.table("permissions", sa.column("id", sa.Uuid()))
+    connection.execute(
+        sa.delete(role_permissions).where(role_permissions.c.permission_id == RETENTION_UPDATE)
+    )
+    connection.execute(sa.delete(permissions).where(permissions.c.id == RETENTION_UPDATE))
     op.drop_column("saml_identity_providers", "require_mfa")

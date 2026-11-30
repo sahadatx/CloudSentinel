@@ -1,9 +1,9 @@
 """Tenant-owned upload and results APIs for isolated IaC and image assessments."""
 
-from datetime import UTC, datetime, timedelta
 import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 import boto3
@@ -18,7 +18,6 @@ from app.core.domain_errors import NotFoundError, ServiceUnavailableError
 from app.core.models import CustomerScanFinding, CustomerScanJob, TaskOutbox
 from app.customer_scans.schemas import (
     CustomerScanFindingPage,
-    CustomerScanFindingRead,
     CustomerScanPage,
     CustomerScanRead,
     CustomerScanStatusRead,
@@ -29,7 +28,21 @@ from app.task_outbox import enqueue_task
 router = APIRouter(prefix="/customer-scans", tags=["customer assessments"])
 logger = logging.getLogger("cloudsentinel.customer_scan_api")
 MAX_FILENAME = 255
-IAC_SUFFIXES = (".tfvars.json", ".tf.json", ".tar.gz", ".tfvars", ".zip", ".tar", ".tgz", ".tf", ".json", ".yaml", ".yml", ".hcl", ".template")
+IAC_SUFFIXES = (
+    ".tfvars.json",
+    ".tf.json",
+    ".tar.gz",
+    ".tfvars",
+    ".zip",
+    ".tar",
+    ".tgz",
+    ".tf",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".hcl",
+    ".template",
+)
 
 
 @router.get("/status", response_model=CustomerScanStatusRead)
@@ -60,53 +73,75 @@ async def create_customer_scan(
     if not settings.customer_scan_bucket:
         raise ServiceUnavailableError("Customer assessment storage is not configured.")
     now = datetime.now(UTC)
-    active_count = session.scalar(
-        select(func.count(CustomerScanJob.id)).where(
-            CustomerScanJob.organization_id == principal.organization_id,
-            CustomerScanJob.status.in_(("queued", "running", "cancelling")),
-            CustomerScanJob.expires_at > now,
+    active_count = (
+        session.scalar(
+            select(func.count(CustomerScanJob.id)).where(
+                CustomerScanJob.organization_id == principal.organization_id,
+                CustomerScanJob.status.in_(("queued", "running", "cancelling")),
+                CustomerScanJob.expires_at > now,
+            )
         )
-    ) or 0
-    recent_count = session.scalar(
-        select(func.count(CustomerScanJob.id)).where(
-            CustomerScanJob.organization_id == principal.organization_id,
-            CustomerScanJob.created_at >= now - timedelta(hours=1),
+        or 0
+    )
+    recent_count = (
+        session.scalar(
+            select(func.count(CustomerScanJob.id)).where(
+                CustomerScanJob.organization_id == principal.organization_id,
+                CustomerScanJob.created_at >= now - timedelta(hours=1),
+            )
         )
-    ) or 0
+        or 0
+    )
     if active_count >= 5 or recent_count >= 20:
         raise HTTPException(
             status_code=429,
-            detail="The organization has reached its customer scan quota. Try again after a scan completes or the hourly window resets.",
+            detail=(
+                "The organization has reached its customer scan quota. Try again after a scan "
+                "completes or the hourly window resets."
+            ),
             headers={"Retry-After": "300"},
         )
     content_length = request.headers.get("content-length")
     if content_length:
         try:
             if int(content_length) > settings.customer_scan_max_upload_bytes + 64_000:
-                raise HTTPException(status_code=413, detail="The uploaded artifact exceeds the size limit.")
+                raise HTTPException(
+                    status_code=413, detail="The uploaded artifact exceeds the size limit."
+                )
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid upload size.") from None
     filename = _safe_filename(file.filename or "artifact")
     lower_filename = filename.lower()
-    is_supported = lower_filename.endswith(IAC_SUFFIXES) if scan_type == "iac" else lower_filename.endswith(".tar")
+    is_supported = (
+        lower_filename.endswith(IAC_SUFFIXES)
+        if scan_type == "iac"
+        else lower_filename.endswith(".tar")
+    )
     if not is_supported:
         raise HTTPException(
             status_code=415,
-            detail="Upload a supported IaC archive or source file; container scans require an OCI image tar archive.",
+            detail=(
+                "Upload a supported IaC archive or source file; container scans require an "
+                "OCI image tar archive."
+            ),
         )
     if scan_type == "container" and not lower_filename.endswith(".tar"):
-        raise HTTPException(status_code=415, detail="Container scans accept OCI image tar archives only.")
+        raise HTTPException(
+            status_code=415, detail="Container scans accept OCI image tar archives only."
+        )
 
     artifact_id = uuid4()
     prefix = settings.customer_scan_prefix.strip("/")
     artifact_key = f"{prefix}/{principal.organization_id}/{artifact_id}/input"
     try:
-        await file.seek(0, 2)
+        file.file.seek(0, 2)
         file_size = file.file.tell()
         if not file_size:
             raise HTTPException(status_code=400, detail="The uploaded artifact is empty.")
         if file_size > settings.customer_scan_max_upload_bytes:
-            raise HTTPException(status_code=413, detail="The uploaded artifact exceeds the size limit.")
+            raise HTTPException(
+                status_code=413, detail="The uploaded artifact exceeds the size limit."
+            )
         await file.seek(0)
         s3 = _s3_client(settings)
         await run_in_threadpool(
@@ -119,7 +154,9 @@ async def create_customer_scan(
     except Exception as error:
         if isinstance(error, HTTPException):
             raise
-        logger.warning("Customer scan artifact could not be stored", extra={"error_type": type(error).__name__})
+        logger.warning(
+            "Customer scan artifact could not be stored", extra={"error_type": type(error).__name__}
+        )
         raise ServiceUnavailableError("Artifact storage is temporarily unavailable.") from None
     finally:
         await file.close()
@@ -162,7 +199,9 @@ def list_customer_scans(
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     scan_type: Literal["iac", "container"] | None = None,
-    status: Annotated[str | None, Query(pattern="^(queued|running|cancelling|completed|failed|cancelled)$")] = None,
+    status: Annotated[
+        str | None, Query(pattern="^(queued|running|cancelling|completed|failed|cancelled)$")
+    ] = None,
 ) -> CustomerScanPage:
     now = datetime.now(UTC)
     statement = select(CustomerScanJob).where(
@@ -207,7 +246,9 @@ def list_customer_scan_findings(
     session: Annotated[Session, Depends(get_tenant_session)],
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    severity: Annotated[str | None, Query(pattern="^(CRITICAL|HIGH|MEDIUM|LOW|INFO|UNKNOWN)$")] = None,
+    severity: Annotated[
+        str | None, Query(pattern="^(CRITICAL|HIGH|MEDIUM|LOW|INFO|UNKNOWN)$")
+    ] = None,
 ) -> CustomerScanFindingPage:
     job = _get_job(session, principal.organization_id, scan_id)
     if job.expires_at <= datetime.now(UTC):
@@ -287,7 +328,7 @@ def _safe_filename(value: str) -> str:
     return cleaned if cleaned not in {"", ".", ".."} else "artifact"
 
 
-def _s3_client(settings: Settings):
+def _s3_client(settings: Settings) -> Any:
     options: dict[str, object] = {
         "region_name": settings.report_storage_region,
         "endpoint_url": settings.report_storage_endpoint_url or None,

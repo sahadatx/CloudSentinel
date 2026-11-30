@@ -3,7 +3,6 @@
 import logging
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
 
 import boto3
 from sqlalchemy import select
@@ -33,14 +32,20 @@ def purge_expired_customer_scans(factory: sessionmaker[Session], *, limit: int =
     purged = 0
     for job_id, input_key, organization_id in selected:
         if storage is None:
-            logger.error("Cannot expire customer scan without object storage", extra={"scan_id": str(job_id)})
+            logger.error(
+                "Cannot expire customer scan without object storage", extra={"scan_id": str(job_id)}
+            )
             continue
-        result_key = f"{settings.customer_scan_prefix.strip('/')}/{organization_id}/{job_id}/result.json"
+        result_key = (
+            f"{settings.customer_scan_prefix.strip('/')}/{organization_id}/{job_id}/result.json"
+        )
         try:
             storage.delete_object(Bucket=settings.customer_scan_bucket, Key=input_key)
             storage.delete_object(Bucket=settings.customer_scan_bucket, Key=result_key)
         except Exception as error:
-            logger.warning("Customer scan artifact expiry failed", extra={"error_type": type(error).__name__})
+            logger.warning(
+                "Customer scan artifact expiry failed", extra={"error_type": type(error).__name__}
+            )
             continue
         with factory(info={"allow_unscoped": True}) as session:
             job = session.scalar(
@@ -55,7 +60,7 @@ def purge_expired_customer_scans(factory: sessionmaker[Session], *, limit: int =
     return purged
 
 
-def _s3_client(settings: Any):
+def _s3_client(settings: Any) -> Any:
     options: dict[str, object] = {
         "region_name": settings.report_storage_region,
         "endpoint_url": settings.report_storage_endpoint_url or None,

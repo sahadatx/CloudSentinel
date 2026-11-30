@@ -243,7 +243,8 @@ def _install_retention_guard() -> None:
         op.execute(
             "CREATE TRIGGER audit_events_retention_delete BEFORE DELETE ON audit_events "
             "WHEN OLD.retention_until IS NULL OR OLD.retention_until > CURRENT_TIMESTAMP "
-            "BEGIN SELECT RAISE(ABORT, 'audit events cannot be deleted before retention expiry'); END"
+            "BEGIN SELECT RAISE(ABORT, 'audit events cannot be deleted "
+            "before retention expiry'); END"
         )
         return
     if dialect == "postgresql":
@@ -329,9 +330,7 @@ def downgrade() -> None:
     op.drop_table("scim_tokens")
     op.drop_table("saml_identity_providers")
     op.drop_index("uq_memberships_org_scim_external_id", table_name="memberships")
-    op.drop_constraint(
-        op.f("ck_memberships_provisioning_source"), "memberships", type_="check"
-    )
+    op.drop_constraint(op.f("ck_memberships_provisioning_source"), "memberships", type_="check")
     op.drop_constraint(
         op.f("fk_memberships_pre_scim_role_id_roles"), "memberships", type_="foreignkey"
     )
@@ -351,9 +350,9 @@ def downgrade() -> None:
     op.drop_column("organizations", "offboarding_at")
     op.drop_column("organizations", "audit_retention_days")
     op.get_bind().execute(
-        sa.text("DELETE FROM role_permissions WHERE permission_id IN (:identity, :offboard)").bindparams(
-            identity=IDENTITY_MANAGE, offboard=ORGANIZATION_OFFBOARD
-        )
+        sa.text(
+            "DELETE FROM role_permissions WHERE permission_id IN (:identity, :offboard)"
+        ).bindparams(identity=IDENTITY_MANAGE, offboard=ORGANIZATION_OFFBOARD)
     )
     op.get_bind().execute(
         sa.text("DELETE FROM permissions WHERE id IN (:identity, :offboard)").bindparams(

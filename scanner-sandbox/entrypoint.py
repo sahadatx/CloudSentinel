@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import pathlib
@@ -133,38 +132,53 @@ def _normalize_trivy(payload: dict[str, Any], scan_type: str) -> list[dict[str, 
         for finding in misconfigs if isinstance(misconfigs, list) else []:
             if not isinstance(finding, dict):
                 continue
-            findings.append({
-                "rule_id": _bounded(finding.get("ID"), 160) or "TRIVY-MISCONFIG",
-                "title": _bounded(finding.get("Title"), 500) or "Configuration risk",
-                "severity": _severity(finding.get("Severity")),
-                "category": "misconfiguration",
-                "resource": _bounded(finding.get("Resource") or resource, 700) or None,
-                "details": {"message": _bounded(finding.get("Message"), 4000), "primary_url": _bounded(finding.get("PrimaryURL"), 500)},
-            })
+            findings.append(
+                {
+                    "rule_id": _bounded(finding.get("ID"), 160) or "TRIVY-MISCONFIG",
+                    "title": _bounded(finding.get("Title"), 500) or "Configuration risk",
+                    "severity": _severity(finding.get("Severity")),
+                    "category": "misconfiguration",
+                    "resource": _bounded(finding.get("Resource") or resource, 700) or None,
+                    "details": {
+                        "message": _bounded(finding.get("Message"), 4000),
+                        "primary_url": _bounded(finding.get("PrimaryURL"), 500),
+                    },
+                }
+            )
         vulnerabilities = result.get("Vulnerabilities", [])
         for finding in vulnerabilities if isinstance(vulnerabilities, list) else []:
             if not isinstance(finding, dict):
                 continue
-            findings.append({
-                "rule_id": _bounded(finding.get("VulnerabilityID"), 160) or "TRIVY-VULNERABILITY",
-                "title": _bounded(finding.get("Title") or finding.get("PkgName"), 500) or "Vulnerable package",
-                "severity": _severity(finding.get("Severity")),
-                "category": "vulnerability",
-                "resource": _bounded(finding.get("PkgName") or resource, 700) or None,
-                "details": {"installed_version": _bounded(finding.get("InstalledVersion"), 200), "fixed_version": _bounded(finding.get("FixedVersion"), 200), "primary_url": _bounded(finding.get("PrimaryURL"), 500)},
-            })
+            findings.append(
+                {
+                    "rule_id": _bounded(finding.get("VulnerabilityID"), 160)
+                    or "TRIVY-VULNERABILITY",
+                    "title": _bounded(finding.get("Title") or finding.get("PkgName"), 500)
+                    or "Vulnerable package",
+                    "severity": _severity(finding.get("Severity")),
+                    "category": "vulnerability",
+                    "resource": _bounded(finding.get("PkgName") or resource, 700) or None,
+                    "details": {
+                        "installed_version": _bounded(finding.get("InstalledVersion"), 200),
+                        "fixed_version": _bounded(finding.get("FixedVersion"), 200),
+                        "primary_url": _bounded(finding.get("PrimaryURL"), 500),
+                    },
+                }
+            )
         secrets = result.get("Secrets", [])
         for finding in secrets if isinstance(secrets, list) else []:
             if not isinstance(finding, dict):
                 continue
-            findings.append({
-                "rule_id": _bounded(finding.get("RuleID"), 160) or "TRIVY-SECRET",
-                "title": _bounded(finding.get("Title"), 500) or "Potential secret",
-                "severity": _severity(finding.get("Severity")),
-                "category": "secret",
-                "resource": _bounded(finding.get("Target") or resource, 700) or None,
-                "details": {"match": "[REDACTED]"},
-            })
+            findings.append(
+                {
+                    "rule_id": _bounded(finding.get("RuleID"), 160) or "TRIVY-SECRET",
+                    "title": _bounded(finding.get("Title"), 500) or "Potential secret",
+                    "severity": _severity(finding.get("Severity")),
+                    "category": "secret",
+                    "resource": _bounded(finding.get("Target") or resource, 700) or None,
+                    "details": {"match": "[REDACTED]"},
+                }
+            )
     return findings[:MAX_FINDINGS]
 
 
@@ -174,47 +188,81 @@ def _normalize_checkov(payload: object) -> list[dict[str, Any]]:
     for report in reports:
         if not isinstance(report, dict):
             continue
-        failed = report.get("results", {}).get("failed_checks", []) if isinstance(report.get("results"), dict) else []
+        failed = (
+            report.get("results", {}).get("failed_checks", [])
+            if isinstance(report.get("results"), dict)
+            else []
+        )
         for finding in failed if isinstance(failed, list) else []:
             if not isinstance(finding, dict):
                 continue
             check_id = _bounded(finding.get("check_id"), 160)
-            findings.append({
-                "rule_id": check_id or "CHECKOV-MISCONFIG",
-                "title": _bounded(finding.get("check_name"), 500) or check_id or "Infrastructure misconfiguration",
-                "severity": _severity(finding.get("severity") or "MEDIUM"),
-                "category": "misconfiguration",
-                "resource": _bounded(finding.get("resource"), 700) or None,
-                "details": {"file_path": _bounded(finding.get("file_path"), 700), "file_line_range": finding.get("file_line_range", []), "guideline": _bounded(finding.get("guideline"), 1000)},
-            })
+            findings.append(
+                {
+                    "rule_id": check_id or "CHECKOV-MISCONFIG",
+                    "title": _bounded(finding.get("check_name"), 500)
+                    or check_id
+                    or "Infrastructure misconfiguration",
+                    "severity": _severity(finding.get("severity") or "MEDIUM"),
+                    "category": "misconfiguration",
+                    "resource": _bounded(finding.get("resource"), 700) or None,
+                    "details": {
+                        "file_path": _bounded(finding.get("file_path"), 700),
+                        "file_line_range": finding.get("file_line_range", []),
+                        "guideline": _bounded(finding.get("guideline"), 1000),
+                    },
+                }
+            )
     return findings[:MAX_FINDINGS]
 
 
-def _scan(scan_type: str, source: pathlib.Path, source_name: str) -> tuple[list[dict[str, Any]], str]:
+def _scan(
+    scan_type: str, source: pathlib.Path, source_name: str
+) -> tuple[list[dict[str, Any]], str]:
     if scan_type == "iac":
         root = _extract_iac(source, source_name)
         command = ["checkov", "-d", str(root), "--quiet", "--output", "json", "--compact"]
         process = subprocess.run(command, capture_output=True, text=True, timeout=600, check=False)
         if process.returncode not in {0, 1}:
             raise RuntimeError("iac_scanner_failed")
-        return _normalize_checkov(json.loads(process.stdout or "[]")), f"checkov-{_bounded(_version('checkov'), 40)}"
+        return _normalize_checkov(
+            json.loads(process.stdout or "[]")
+        ), f"checkov-{_bounded(_version('checkov'), 40)}"
     if scan_type == "container":
         command = [
-            "trivy", "image", "--input", str(source), "--format", "json",
-            "--scanners", "vuln,misconfig,secret", "--skip-db-update",
-            "--skip-java-db-update", "--skip-check-update", "--offline-scan",
-            "--timeout", "10m", "--cache-dir", "/opt/trivy-cache",
+            "trivy",
+            "image",
+            "--input",
+            str(source),
+            "--format",
+            "json",
+            "--scanners",
+            "vuln,misconfig,secret",
+            "--skip-db-update",
+            "--skip-java-db-update",
+            "--skip-check-update",
+            "--offline-scan",
+            "--timeout",
+            "10m",
+            "--cache-dir",
+            "/opt/trivy-cache",
         ]
         process = subprocess.run(command, capture_output=True, text=True, timeout=660, check=False)
         if process.returncode != 0:
             raise RuntimeError("container_scanner_failed")
-        return _normalize_trivy(json.loads(process.stdout or "{}"), scan_type), f"trivy-{_bounded(_version('trivy'), 40)}"
+        return _normalize_trivy(
+            json.loads(process.stdout or "{}"), scan_type
+        ), f"trivy-{_bounded(_version('trivy'), 40)}"
     raise ValueError("unsupported_scan_type")
 
 
 def _version(binary: str) -> str:
-    process = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=15, check=False)
-    return (process.stdout or process.stderr).splitlines()[0] if process.returncode == 0 else "unknown"
+    process = subprocess.run(
+        [binary, "--version"], capture_output=True, text=True, timeout=15, check=False
+    )
+    return (
+        (process.stdout or process.stderr).splitlines()[0] if process.returncode == 0 else "unknown"
+    )
 
 
 def _publish(payload: dict[str, Any], url: str) -> None:
@@ -254,7 +302,16 @@ def main() -> int:
         }
         _publish(result, result_url)
         return 0
-    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError, json.JSONDecodeError, zipfile.BadZipFile, tarfile.TarError, urllib.error.URLError):
+    except (
+        ValueError,
+        RuntimeError,
+        OSError,
+        subprocess.SubprocessError,
+        json.JSONDecodeError,
+        zipfile.BadZipFile,
+        tarfile.TarError,
+        urllib.error.URLError,
+    ):
         try:
             _publish({"status": "failed", "error_code": "scanner_execution_failed"}, result_url)
         except Exception:

@@ -32,8 +32,15 @@ MAX_FINDINGS = 2_000
 MAX_RESULT_BYTES = 2 * 1024 * 1024
 SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "UNKNOWN"}
 ALLOWED_DETAILS = {
-    "message", "primary_url", "installed_version", "fixed_version", "file_path",
-    "file_line_range", "guideline", "code", "match",
+    "message",
+    "primary_url",
+    "installed_version",
+    "fixed_version",
+    "file_path",
+    "file_line_range",
+    "guideline",
+    "code",
+    "match",
 }
 
 
@@ -61,7 +68,9 @@ def run_customer_scan_task(scan_id: str) -> str:
 
 
 def _run_customer_scan(session: Session, scan_id: UUID, factory: Any, settings: Settings) -> str:
-    job = session.scalar(select(CustomerScanJob).where(CustomerScanJob.id == scan_id).with_for_update())
+    job = session.scalar(
+        select(CustomerScanJob).where(CustomerScanJob.id == scan_id).with_for_update()
+    )
     if job is None or job.status in {"completed", "failed", "cancelled"}:
         return "ignored"
     if job.status == "cancelling":
@@ -74,20 +83,24 @@ def _run_customer_scan(session: Session, scan_id: UUID, factory: Any, settings: 
     organization = session.get(Organization, job.organization_id)
     session.info.pop("allow_unscoped", None)
     session.info["tenant_id"] = job.organization_id
-    authorized = session.scalar(
-        select(Membership.id)
-        .join(User, User.id == Membership.user_id)
-        .join(RolePermission, RolePermission.role_id == Membership.role_id)
-        .join(Permission, Permission.id == RolePermission.permission_id)
-        .where(
-            Membership.organization_id == job.organization_id,
-            Membership.user_id == job.created_by_user_id,
-            Membership.is_active.is_(True),
-            Membership.is_locked.is_(False),
-            User.is_active.is_(True),
-            Permission.code == "scans:create",
+    authorized = (
+        session.scalar(
+            select(Membership.id)
+            .join(User, User.id == Membership.user_id)
+            .join(RolePermission, RolePermission.role_id == Membership.role_id)
+            .join(Permission, Permission.id == RolePermission.permission_id)
+            .where(
+                Membership.organization_id == job.organization_id,
+                Membership.user_id == job.created_by_user_id,
+                Membership.is_active.is_(True),
+                Membership.is_locked.is_(False),
+                User.is_active.is_(True),
+                Permission.code == "scans:create",
+            )
         )
-    ) if job.created_by_user_id else None
+        if job.created_by_user_id
+        else None
+    )
     if organization is None or not organization.is_active or authorized is None:
         return _finish(session, job, "failed", "initiator_no_longer_authorized")
     if job.expires_at <= datetime.now(UTC):
@@ -110,17 +123,25 @@ def _run_customer_scan(session: Session, scan_id: UUID, factory: Any, settings: 
         )["taskDefinition"]
         if task_definition.get("taskRoleArn"):
             return _finish(session, job, "failed", "scanner_task_role_forbidden")
-        if task_definition.get("networkMode") != "awsvpc" or "FARGATE" not in task_definition.get("requiresCompatibilities", []):
+        if task_definition.get("networkMode") != "awsvpc" or "FARGATE" not in task_definition.get(
+            "requiresCompatibilities", []
+        ):
             return _finish(session, job, "failed", "scanner_task_definition_invalid")
         input_url = s3.generate_presigned_url(
             "get_object",
             Params={"Bucket": settings.customer_scan_bucket, "Key": job.artifact_key},
             ExpiresIn=settings.customer_scan_timeout_seconds + 600,
         )
-        result_key = f"{settings.customer_scan_prefix.strip('/')}/{job.organization_id}/{job.id}/result.json"
+        result_key = (
+            f"{settings.customer_scan_prefix.strip('/')}/{job.organization_id}/{job.id}/result.json"
+        )
         result_url = s3.generate_presigned_url(
             "put_object",
-            Params={"Bucket": settings.customer_scan_bucket, "Key": result_key, "ContentType": "application/json"},
+            Params={
+                "Bucket": settings.customer_scan_bucket,
+                "Key": result_key,
+                "ContentType": "application/json",
+            },
             ExpiresIn=settings.customer_scan_timeout_seconds + 600,
         )
         response = ecs.run_task(
@@ -133,21 +154,27 @@ def _run_customer_scan(session: Session, scan_id: UUID, factory: Any, settings: 
             enableExecuteCommand=False,
             networkConfiguration={
                 "awsvpcConfiguration": {
-                    "subnets": [part.strip() for part in settings.customer_scan_task_subnets.split(",") if part.strip()],
+                    "subnets": [
+                        part.strip()
+                        for part in (settings.customer_scan_task_subnets or "").split(",")
+                        if part.strip()
+                    ],
                     "securityGroups": [settings.customer_scan_task_security_group],
                     "assignPublicIp": "DISABLED",
                 }
             },
             overrides={
-                "containerOverrides": [{
-                    "name": "scanner",
-                    "environment": [
-                        {"name": "SCAN_TYPE", "value": job.scan_type},
-                        {"name": "SOURCE_FILENAME", "value": job.source_filename},
-                        {"name": "INPUT_URL", "value": input_url},
-                        {"name": "RESULT_URL", "value": result_url},
-                    ],
-                }]
+                "containerOverrides": [
+                    {
+                        "name": "scanner",
+                        "environment": [
+                            {"name": "SCAN_TYPE", "value": job.scan_type},
+                            {"name": "SOURCE_FILENAME", "value": job.source_filename},
+                            {"name": "INPUT_URL", "value": input_url},
+                            {"name": "RESULT_URL", "value": result_url},
+                        ],
+                    }
+                ]
             },
             tags=[
                 {"key": "Application", "value": "CloudSentinel"},
@@ -156,7 +183,10 @@ def _run_customer_scan(session: Session, scan_id: UUID, factory: Any, settings: 
         )
         tasks = response.get("tasks", [])
         if response.get("failures") or len(tasks) != 1:
-            logger.warning("ECS rejected customer scan launch", extra={"failure_count": len(response.get("failures", []))})
+            logger.warning(
+                "ECS rejected customer scan launch",
+                extra={"failure_count": len(response.get("failures", []))},
+            )
             return _schedule_retry(factory, job.id, settings, "sandbox_capacity_unavailable")
         task_arn = tasks[0].get("taskArn")
         if not isinstance(task_arn, str):
@@ -165,7 +195,9 @@ def _run_customer_scan(session: Session, scan_id: UUID, factory: Any, settings: 
         session.commit()
         return _wait_for_task(session, factory, ecs, s3, job, task_arn, result_key, settings)
     except (BotoCoreError, ClientError) as error:
-        logger.warning("Customer scan sandbox request failed", extra={"error_type": type(error).__name__})
+        logger.warning(
+            "Customer scan sandbox request failed", extra={"error_type": type(error).__name__}
+        )
         return _schedule_retry(factory, job.id, settings, "sandbox_service_unavailable")
 
 
@@ -192,9 +224,13 @@ def _wait_for_task(
                 return "cancelling"
             return _finish(session, job, "cancelled", None)
         try:
-            tasks = ecs.describe_tasks(cluster=settings.customer_scan_ecs_cluster_arn, tasks=[task_arn]).get("tasks", [])
+            tasks = ecs.describe_tasks(
+                cluster=settings.customer_scan_ecs_cluster_arn, tasks=[task_arn]
+            ).get("tasks", [])
         except (BotoCoreError, ClientError) as error:
-            logger.warning("ECS task status query failed", extra={"error_type": type(error).__name__})
+            logger.warning(
+                "ECS task status query failed", extra={"error_type": type(error).__name__}
+            )
             time.sleep(10)
             continue
         if not tasks:
@@ -204,12 +240,18 @@ def _wait_for_task(
         if task.get("lastStatus") != "STOPPED":
             time.sleep(10)
             continue
-        container = next((item for item in task.get("containers", []) if item.get("name") == "scanner"), {})
+        container: dict[str, Any] = next(
+            (item for item in task.get("containers", []) if item.get("name") == "scanner"), {}
+        )
         if container.get("exitCode") != 0:
             return _schedule_retry(factory, job.id, settings, "scanner_execution_failed")
         return _collect_result(session, s3, job, result_key)
     try:
-        ecs.stop_task(cluster=settings.customer_scan_ecs_cluster_arn, task=task_arn, reason="CloudSentinel scan timeout")
+        ecs.stop_task(
+            cluster=settings.customer_scan_ecs_cluster_arn,
+            task=task_arn,
+            reason="CloudSentinel scan timeout",
+        )
     except Exception:
         logger.warning("Timed out scanner task could not be stopped")
     return _schedule_retry(factory, job.id, settings, "scanner_timeout")
@@ -223,7 +265,9 @@ def _collect_result(session: Session, s3: Any, job: CustomerScanJob, result_key:
             raise ValueError("result_too_large")
         payload = json.loads(body)
     except Exception as error:
-        logger.warning("Customer scan result could not be read", extra={"error_type": type(error).__name__})
+        logger.warning(
+            "Customer scan result could not be read", extra={"error_type": type(error).__name__}
+        )
         return _finish(session, job, "failed", "scanner_result_unavailable")
     if not isinstance(payload, dict) or payload.get("status") != "completed":
         return _finish(session, job, "failed", "scanner_execution_failed")
@@ -238,20 +282,27 @@ def _collect_result(session: Session, s3: Any, job: CustomerScanJob, result_key:
         title = _clean_text(raw.get("title"), 500)
         category = _clean_text(raw.get("category"), 40)
         severity = _clean_text(raw.get("severity"), 20).upper()
-        if not rule_id or not title or category not in {"misconfiguration", "vulnerability", "secret"} or severity not in SEVERITIES:
+        if (
+            not rule_id
+            or not title
+            or category not in {"misconfiguration", "vulnerability", "secret"}
+            or severity not in SEVERITIES
+        ):
             return _finish(session, job, "failed", "scanner_result_invalid")
         raw_details = raw.get("details")
         details = _sanitize_details(raw_details, category)
-        inserted.append(CustomerScanFinding(
-            organization_id=job.organization_id,
-            scan_job_id=job.id,
-            rule_id=rule_id,
-            title=title,
-            severity=severity,
-            category=category,
-            resource=_clean_text(raw.get("resource"), 700) or None,
-            details=details,
-        ))
+        inserted.append(
+            CustomerScanFinding(
+                organization_id=job.organization_id,
+                scan_job_id=job.id,
+                rule_id=rule_id,
+                title=title,
+                severity=severity,
+                category=category,
+                resource=_clean_text(raw.get("resource"), 700) or None,
+                details=details,
+            )
+        )
     session.add_all(inserted)
     job.finding_count = len(inserted)
     job.scanner_version = _clean_text(payload.get("scanner_version"), 80) or "unknown"
@@ -278,9 +329,11 @@ def _schedule_retry(factory: Any, scan_id: UUID, settings: Settings, error_code:
         if existing is None or existing.status not in {"running", "queued"}:
             return "ignored"
         task_arn = existing.ecs_task_arn
-        organization_id = existing.organization_id
         attempts = existing.attempt_count
-        should_retry = attempts < settings.task_execution_max_attempts and existing.expires_at > datetime.now(UTC)
+        should_retry = (
+            attempts < settings.task_execution_max_attempts
+            and existing.expires_at > datetime.now(UTC)
+        )
 
     stopped = True
     if should_retry and task_arn:
@@ -293,7 +346,9 @@ def _schedule_retry(factory: Any, scan_id: UUID, settings: Settings, error_code:
         )
 
     with factory(info={"allow_unscoped": True}) as session:
-        job = session.scalar(select(CustomerScanJob).where(CustomerScanJob.id == scan_id).with_for_update())
+        job = session.scalar(
+            select(CustomerScanJob).where(CustomerScanJob.id == scan_id).with_for_update()
+        )
         if job is None or job.status not in {"running", "queued"}:
             return "ignored"
         now = datetime.now(UTC)
@@ -346,9 +401,7 @@ def _schedule_retry(factory: Any, scan_id: UUID, settings: Settings, error_code:
     return "failed"
 
 
-def stop_customer_scan_task(
-    ecs: Any, *, cluster: str | None, task_arn: str, reason: str
-) -> bool:
+def stop_customer_scan_task(ecs: Any, *, cluster: str | None, task_arn: str, reason: str) -> bool:
     """Stop one owned Fargate task and confirm it reached STOPPED before a retry."""
     if not cluster:
         return False
@@ -412,13 +465,15 @@ def _sanitize_details(raw: object, category: str) -> dict[str, object]:
         if key == "match":
             safe[key] = "[REDACTED]"
         elif key == "file_line_range" and isinstance(value, list):
-            safe[key] = [int(part) for part in value[:2] if isinstance(part, int) and 0 <= part <= 10_000_000]
+            safe[key] = [
+                int(part) for part in value[:2] if isinstance(part, int) and 0 <= part <= 10_000_000
+            ]
         elif isinstance(value, str):
             safe[key] = _clean_text(value, 1000)
     return safe
 
 
-def _s3_client(settings: Settings):
+def _s3_client(settings: Settings) -> Any:
     options: dict[str, object] = {
         "region_name": settings.report_storage_region,
         "endpoint_url": settings.report_storage_endpoint_url or None,

@@ -69,9 +69,7 @@ class Organization(TimestampMixin, Base):
             "date_time_format IN ('YYYY-MM-DD HH:mm', 'MM/DD/YYYY hh:mm A', 'DD/MM/YYYY HH:mm')",
             name="date_time_format_supported",
         ),
-        CheckConstraint(
-            "audit_retention_days BETWEEN 30 AND 3650", name="audit_retention_days"
-        ),
+        CheckConstraint("audit_retention_days BETWEEN 30 AND 3650", name="audit_retention_days"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -241,17 +239,36 @@ class SamlIdentityProvider(TimestampMixin, Base):
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     organization_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, unique=True
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
     )
     metadata_xml: Mapped[str] = mapped_column(Text, nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
-    enforce_sso: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
-    jit_provisioning: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
-    require_mfa: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
-    default_role_code: Mapped[str] = mapped_column(String(40), nullable=False, default="VIEWER", server_default="VIEWER")
-    email_attribute: Mapped[str] = mapped_column(String(200), nullable=False, default="email", server_default="email")
-    name_attribute: Mapped[str] = mapped_column(String(200), nullable=False, default="name", server_default="name")
-    mfa_contexts: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list, server_default="[]")
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    enforce_sso: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    jit_provisioning: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    require_mfa: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    default_role_code: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="VIEWER", server_default="VIEWER"
+    )
+    email_attribute: Mapped[str] = mapped_column(
+        String(200), nullable=False, default="email", server_default="email"
+    )
+    name_attribute: Mapped[str] = mapped_column(
+        String(200), nullable=False, default="name", server_default="name"
+    )
+    mfa_contexts: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list, server_default="[]"
+    )
 
 
 class ScimToken(TimestampMixin, Base):
@@ -261,7 +278,10 @@ class ScimToken(TimestampMixin, Base):
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     organization_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     token_digest: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     description: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -282,7 +302,9 @@ class ScimGroup(TenantOwned, TimestampMixin, Base):
     role_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("roles.id", ondelete="RESTRICT"), nullable=False
     )
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
 
 
 class ScimGroupMembership(TenantOwned, Base):
@@ -884,13 +906,19 @@ class CustomerScanJob(TenantOwned, TimestampMixin, Base):
     scan_type: Mapped[str] = mapped_column(String(20), nullable=False)
     source_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     artifact_key: Mapped[str] = mapped_column(String(700), nullable=False, unique=True)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", server_default="queued")
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="queued", server_default="queued"
+    )
     result: Mapped[dict[str, object] | None] = mapped_column(JSON)
-    finding_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    finding_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     scanner_version: Mapped[str | None] = mapped_column(String(80))
     error_code: Mapped[str | None] = mapped_column(String(80))
     ecs_task_arn: Mapped[str | None] = mapped_column(String(512))
-    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    attempt_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -901,7 +929,9 @@ class CustomerScanFinding(TenantOwned, Base):
 
     __tablename__ = "customer_scan_findings"
     __table_args__ = (
-        Index("ix_customer_scan_findings_job_severity", "organization_id", "scan_job_id", "severity"),
+        Index(
+            "ix_customer_scan_findings_job_severity", "organization_id", "scan_job_id", "severity"
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -1246,9 +1276,7 @@ class Report(TenantOwned, Base):
         ),
         CheckConstraint("file_format IN ('PDF', 'CSV', 'JSON')", name="report_file_format"),
         CheckConstraint("report_version >= 1", name="report_version_positive"),
-        CheckConstraint(
-            "generation_attempt_count >= 0", name="report_generation_attempt_count"
-        ),
+        CheckConstraint("generation_attempt_count >= 0", name="report_generation_attempt_count"),
         UniqueConstraint(
             "organization_id",
             "report_series_id",

@@ -47,5 +47,7 @@ def configure_tracing(settings: Settings) -> bool:
         )
         trace.set_tracer_provider(provider)
         _configured = True
-        logger.info("OpenTelemetry tracing enabled", extra={"otel_endpoint": settings.otel_endpoint})
+        logger.info(
+            "OpenTelemetry tracing enabled", extra={"otel_endpoint": settings.otel_endpoint}
+        )
     return True

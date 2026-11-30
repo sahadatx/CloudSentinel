@@ -15,24 +15,24 @@ from app.core.models import (
     CustomerScanJob,
     Membership,
     Organization,
-    Report,
-    ScanJob,
     RefreshSession,
+    Report,
     SamlIdentityProvider,
+    ScanJob,
     ScimToken,
+    TaskOutbox,
     Team,
     User,
     UserInvitation,
-    TaskOutbox,
 )
 from app.operations.service import record_audit
 from app.organizations.schemas import (
+    OffboardingRequest,
     OrganizationRead,
-    OrganizationSecuritySettings,
-    OrganizationSecuritySettingsUpdate,
     OrganizationRetentionSettings,
     OrganizationRetentionSettingsUpdate,
-    OffboardingRequest,
+    OrganizationSecuritySettings,
+    OrganizationSecuritySettingsUpdate,
     OrganizationSummary,
     OrganizationUpdate,
 )
@@ -93,9 +93,7 @@ def update_current_organization(
 @router.post("/current/offboard", status_code=202)
 def request_organization_offboarding(
     payload: OffboardingRequest,
-    principal: Annotated[
-        Principal, Depends(require_permission("organization:offboard"))
-    ],
+    principal: Annotated[Principal, Depends(require_permission("organization:offboard"))],
     session: Annotated[Session, Depends(get_tenant_session)],
 ) -> dict[str, str]:
     """Disable the tenant immediately and schedule deletion after its audit retention."""
@@ -109,9 +107,7 @@ def request_organization_offboarding(
     if organization.offboarding_at is not None:
         return {
             "status": "offboarding_scheduled",
-            "purge_after": organization.purge_after.isoformat()
-            if organization.purge_after
-            else "",
+            "purge_after": organization.purge_after.isoformat() if organization.purge_after else "",
         }
 
     now = datetime.now(UTC)
@@ -177,13 +173,13 @@ def request_organization_offboarding(
         )
         .with_for_update()
     ).all()
-    for scan in scans_to_cancel:
-        if scan.status == "queued":
-            scan.status = "cancelled"
-            scan.finished_at = now
+    for scan_job in scans_to_cancel:
+        if scan_job.status == "queued":
+            scan_job.status = "cancelled"
+            scan_job.finished_at = now
         else:
-            scan.status = "cancelling"
-            scan.cancel_requested_at = now
+            scan_job.status = "cancelling"
+            scan_job.cancel_requested_at = now
     for report in session.scalars(
         select(Report)
         .where(
@@ -194,7 +190,9 @@ def request_organization_offboarding(
     ).all():
         report.status = "CANCELLED"
         report.error_code = "organization_offboarding"
-        report.error_message = "Report generation was cancelled because this organization is offboarding."
+        report.error_message = (
+            "Report generation was cancelled because this organization is offboarding."
+        )
         report.updated_at = now
     pending_scan_events = session.scalars(
         select(TaskOutbox).where(
