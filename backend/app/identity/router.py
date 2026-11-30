@@ -360,7 +360,7 @@ async def saml_acs(
     )
     if not stored:
         raise HTTPException(status_code=503, detail="SAML is temporarily unavailable.")
-    callback = f"{settings.frontend_base_url.rstrip('/')}/sso/callback?code={code}"
+    callback = f"{settings.frontend_base_url.rstrip('/')}/sso/callback#code={code}"
     redirect = RedirectResponse(callback, status_code=303)
     redirect.headers["Cache-Control"] = "no-store"
     redirect.delete_cookie(

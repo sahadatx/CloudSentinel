@@ -284,7 +284,7 @@ def invite_user(
         role_code=payload.role_code,
         token=token,
         invitation_url=(
-            f"{settings.frontend_base_url.rstrip('/')}/accept-invitation?token={token}"
+            f"{settings.frontend_base_url.rstrip('/')}/accept-invitation#token={token}"
         ),
         expires_at=invitation.expires_at,
         email_delivery="sent" if email_sent else "failed",

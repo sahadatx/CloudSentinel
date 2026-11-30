@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../shared/useAuth";
 
 export function SsoCallbackPage() {
-  const [params] = useSearchParams();
   const { completeSso } = useAuth();
   const navigate = useNavigate();
-  const code = params.get("code");
+  const [code] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("code"));
   const [error, setError] = useState(() =>
     code ? "" : "The single sign-on response is missing or has expired.",
   );
@@ -20,7 +19,7 @@ export function SsoCallbackPage() {
     void completeSso(code)
       .then(() => navigate("/", { replace: true }))
       .catch(() => setError("We could not complete sign-in. Start again from your organization’s identity provider."));
-  }, [code, completeSso, navigate, params]);
+  }, [code, completeSso, navigate]);
 
   return (
     <main className="loading-screen">

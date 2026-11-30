@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../shared/api";
 import { useAuth } from "../shared/useAuth";
 import { AuthBrand } from "../components/AuthBrand";
@@ -9,12 +9,8 @@ import { Icon } from "../shared/Icon";
 type ResetState = "loading" | "valid" | "invalid" | "unavailable" | "success";
 
 export function InvitationAcceptancePage() {
-  const [searchParams] = useSearchParams();
   const [token] = useState(
-    () =>
-      new URLSearchParams(window.location.hash.slice(1)).get("token") ??
-      searchParams.get("token") ??
-      "",
+    () => new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "",
   );
   const [busy, setBusy] = useState(false);
   const [accepted, setAccepted] = useState(false);

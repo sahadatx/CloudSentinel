@@ -102,7 +102,7 @@ def _execute_job(session: Session, job_id: UUID, *, settings: Any | None = None)
         select(CloudAccount).where(
             CloudAccount.id == job.cloud_account_id,
             CloudAccount.organization_id == organization_id,
-        )
+        ).with_for_update()
     )
     if (
         organization is None
@@ -127,6 +127,21 @@ def _execute_job(session: Session, job_id: UUID, *, settings: Any | None = None)
     role_arn = account.role_arn
     if role_arn is None:
         return _finish_job(session, job, "failed", error_code="cloud_account_unavailable")
+
+    other_running_scan_id = session.scalar(
+        select(ScanJob.id)
+        .where(
+            ScanJob.organization_id == organization_id,
+            ScanJob.cloud_account_id == account.id,
+            ScanJob.id != job.id,
+            ScanJob.status.in_(("running", "cancelling")),
+        )
+        .limit(1)
+    )
+    if other_running_scan_id is not None:
+        return _finish_job(
+            session, job, "failed", error_code="account_scan_already_running"
+        )
 
     configured_regions = set(
         session.scalars(

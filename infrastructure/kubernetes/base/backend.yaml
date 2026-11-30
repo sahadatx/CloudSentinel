@@ -34,6 +34,9 @@ spec:
               value: production
             - name: CLOUDSENTINEL_API_HOST
               value: 0.0.0.0
+            # Include frontend pod and upstream ingress proxy CIDRs used in X-Forwarded-For.
+            - name: FORWARDED_ALLOW_IPS
+              value: REPLACE_WITH_TRUSTED_PROXY_CIDRS
             - name: CLOUDSENTINEL_OTEL_ENDPOINT
               value: cloudsentinel-otel-collector.cloudsentinel.svc.cluster.local:4317
             - name: CLOUDSENTINEL_OTEL_SAMPLE_RATIO

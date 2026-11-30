@@ -36,6 +36,7 @@ def create_scan_job(
             CloudAccount.id == cloud_account_id,
             CloudAccount.organization_id == organization_id,
         )
+        .with_for_update()
     )
     if account is None:
         raise NotFoundError("Cloud account")
@@ -49,6 +50,20 @@ def create_scan_job(
         raise ConflictError("Validate the cloud account connection before requesting a scan.")
     if not account.role_arn:
         raise ConflictError("Configure and validate an IAM role before requesting a scan.")
+
+    active_scan_id = session.scalar(
+        select(ScanJob.id)
+        .where(
+            ScanJob.organization_id == organization_id,
+            ScanJob.cloud_account_id == account.id,
+            ScanJob.status.in_(("queued", "running", "cancelling")),
+        )
+        .limit(1)
+    )
+    if active_scan_id is not None:
+        raise ConflictError(
+            "A scan is already queued, running, or cancelling for this cloud account."
+        )
 
     enabled_regions = list(
         session.scalars(

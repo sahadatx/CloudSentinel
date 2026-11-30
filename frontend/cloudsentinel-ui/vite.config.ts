@@ -22,6 +22,8 @@ export default defineConfig({
       "/cloud-accounts": { ...appAwareProxy },
       "/scans": { ...appAwareProxy },
       "/customer-scans": { ...appAwareProxy },
+      "/sso/saml": { ...appAwareProxy },
+      "/scim/v2": { ...appAwareProxy },
       "/assets": { ...appAwareProxy },
       "/search": { ...appAwareProxy },
       "/policies": { ...appAwareProxy },
